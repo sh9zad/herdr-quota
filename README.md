@@ -109,6 +109,30 @@ These files live outside the repo and are never committed. Don't put their conte
 - remove `~/.config/herdr-app/mods/{quota,vitals,nextup,prs}/`;
 - delete the `quota-toggle` and `quota-panel` nodes from the layout. If the installer wrapped the tab bar in a `quota-tabs-row` row, unwrap it, or restore a `*.bak-quota-*` backup.
 
+## Claude Code / Claude desktop app version (`claude-mods/quota`)
+
+The same quota readings as a **Claude Code mod**. Mods run inside Claude Code, so they show in the Claude desktop app (Code tab), the terminal CLI, the VS Code extension and the mobile app.
+
+- **Desktop app, VS Code, mobile:** a "Quota" pane with the same arc gauges (SVG), the pace readout per window, and the Opus / Sonnet weekly caps. The pane opens by itself when a session starts.
+- **Terminal:** text bars in the pane; open it with `/quota`.
+- **Everywhere:** a status-line readout, `◔ CL 30 · CX 88` (the lowest % left per provider), and `/quota` to open the pane and resync.
+
+Accounts work as in the Herdr mod, with one difference. With no config file, the Claude account is **the login of the Claude session itself** (`$.session.authorize()`): the token never reaches the mod and there is no keychain prompt. An API-key session shows `API KEY LOGIN · NO SUBSCRIPTION LIMITS`. Accounts listed in `~/.config/herdr-quota/accounts.json` still read their own keychain item or credentials file. Codex is read from `${CODEX_HOME:-~/.codex}` exactly as before.
+
+**Install** (loads in every Claude Code session on this machine, desktop app included):
+1. Add the folder to `env` in `~/.claude/settings.json`:
+   ```json
+   { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/Repos/herdr-quota/claude-mods/quota" } }
+   ```
+   If the key already has folders, add this one after a `:`.
+2. Start a new session (in the desktop app: a new Code session).
+
+For one terminal session only: `claude --plugin-dir ~/Repos/herdr-quota/claude-mods/quota`.
+
+**Check:** `claude plugin validate claude-mods/quota` and `claude plugin test claude-mods/quota` (the tests draw the pane on the terminal, desktop, VS Code and mobile surfaces).
+
+Files: `hooks/register.tsx` (polling, status line, pane), `hooks/data.ts` (port of `mods/quota/data.js`), `hooks/gauge.ts` (SVG dials), `types/index.d.ts` (state contract), `tests/quota.test.tsx`.
+
 ## Accounts: auto-detect or `~/.config/herdr-quota/accounts.json`
 
 **With no config file**, each machine auto-detects:
