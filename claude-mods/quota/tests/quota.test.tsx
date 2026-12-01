@@ -17,7 +17,7 @@ const PANE = {
 const HOUR = 3_600_000
 
 // The engine beneath the mod, answered from memory: no config, a session login, no Codex.
-function engine(on: any, opts: { status?: string[]; usage?: string; auth?: any } = {}) {
+function engine(on: any, opts: { status?: string[]; usage?: string; auth?: any; httpStatus?: number; rateLimits?: any[] } = {}) {
   const now = Date.parse('2026-11-29T12:00:00Z')
   on('clock.now', () => ({ value: now }))
   on('clock.every', () => ({ value: undefined }))
@@ -26,9 +26,10 @@ function engine(on: any, opts: { status?: string[]; usage?: string; auth?: any }
   on('fs.stat', () => ({ deny: 'missing' }))
   on('session.authorize', () => ({ value: opts.auth === undefined ? { handle: 'h1', kind: 'bearer' } : opts.auth }))
   on('session.identity', () => ({ value: { kind: 'oauth', plan: 'max' } }))
+  on('session.usage', () => ({ value: { startedAt: now, context: {}, rateLimits: opts.rateLimits ?? [] } }))
   on('http.fetch', () => ({ value: {
-    status: 200,
-    ok: true,
+    status: opts.httpStatus ?? 200,
+    ok: (opts.httpStatus ?? 200) < 300,
     headers: {},
     text:
       opts.usage ??
@@ -67,5 +68,30 @@ test('an API-key session says it has no subscription limits', async ($, on) => {
   await $.command.run({ command: 'quota', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /API KEY LOGIN/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a failed live read falls back to the last reply and says why', async ($, on) => {
+  const status: string[] = []
+  engine(on, {
+    status,
+    httpStatus: 429,
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 40, resetsAt: '2026-11-29T14:00:00Z' },
+      { kind: 'seven_day', percentUsed: 75, resetsAt: '2026-11-30T12:00:00Z' },
+    ],
+  })
+  await $.command.run({ command: 'quota', args: '' } as any)
+  expect(status.at(-1)).toBe('◔ CL 25')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /LAST REPLY · LIVE READ: UPLINK 429/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a failed live read with no reply yet shows the error', async ($, on) => {
+  engine(on, { httpStatus: 403 })
+  await $.command.run({ command: 'quota', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /UPLINK 403/ })).toBeDefined()
   await ui.unmount()
 })

@@ -138,13 +138,25 @@ export async function readClaude($: $T, account: Account): Promise<Reading> {
   const at = await $.clock.now()
   const auth = await claudeAuth($, account.credentials, at)
   const plan = auth.plan ?? (auth.handle ? await sessionPlan($) : undefined) ?? 'CLAUDE'
-  if (auth.error) return { ok: false, at, plan, error: auth.error }
+  const live = auth.error ? null : await fetchUsage($, auth, at, plan)
+  if (live?.ok) return live
+  const error = auth.error ?? live?.error ?? 'NO SIGNAL'
+  // The session's own login: fall back to the windows its last model reply reported.
+  if (auth.handle) {
+    const fromReply = await sessionWindows($, at, plan)
+    if (fromReply) return { ...fromReply, note: `LAST REPLY · LIVE READ: ${error}` }
+  }
+  return { ok: false, at, plan, error }
+}
+
+async function fetchUsage($: $T, auth: Auth, at: number, plan: string): Promise<Reading> {
   try {
     const res = await $.http.fetch(USAGE_URL, {
       headers: { 'anthropic-beta': 'oauth-2025-04-20', ...(auth.header ?? {}) },
       ...(auth.handle ? { auth: auth.handle } : {}),
     })
     if (res.status === 401) return { ok: false, at, plan, error: 'TOKEN EXPIRED · OPEN CLAUDE TO RENEW' }
+    if (res.status === 429) return { ok: false, at, plan, error: 'UPLINK 429 · RATE LIMITED' }
     if (!res.ok) return { ok: false, at, plan, error: `UPLINK ${res.status}` }
     const d = JSON.parse(res.text)
     const win = (key: string, label: string, minutes: number, w: any): Win | null =>
@@ -163,9 +175,33 @@ export async function readClaude($: $T, account: Account): Promise<Reading> {
       win('opus', 'OPUS · 7D', 10080, d.seven_day_opus),
       win('sonnet', 'SONNET · 7D', 10080, d.seven_day_sonnet),
     ].filter((w): w is Win => !!w)
+    if (!windows.length) return { ok: false, at, plan, error: 'NO WINDOWS IN REPLY' }
     return { ok: true, at, plan, windows, extra }
+  } catch (err) {
+    const why = String((err as any)?.message ?? err ?? '').slice(0, 60).toUpperCase()
+    return { ok: false, at, plan, error: why ? `UPLINK UNREACHABLE · ${why}` : 'UPLINK UNREACHABLE' }
+  }
+}
+
+// The rate-limit windows the status line shows: no request, empty before the first reply.
+const SESSION_WINDOWS: Record<string, { key: string; label: string; minutes: number }> = {
+  five_hour: { key: '5h', label: 'SESSION', minutes: 300 },
+  seven_day: { key: '7d', label: 'WEEKLY', minutes: 10080 },
+}
+
+async function sessionWindows($: $T, at: number, plan: string): Promise<Reading | null> {
+  try {
+    const { rateLimits } = await $.session.usage()
+    const windows: Win[] = []
+    for (const r of rateLimits ?? []) {
+      const k = SESSION_WINDOWS[r.kind]
+      if (!k) continue
+      const resetsAt = r.resetsAt ? Date.parse(r.resetsAt) : null
+      windows.push({ ...k, used: Number(r.percentUsed), resetsAt: resetsAt && resetsAt > at ? resetsAt : null })
+    }
+    return windows.length ? { ok: true, at, plan, windows: windows.sort((a, b) => a.minutes - b.minutes), extra: [] } : null
   } catch {
-    return { ok: false, at, plan, error: 'UPLINK UNREACHABLE' }
+    return null
   }
 }
 

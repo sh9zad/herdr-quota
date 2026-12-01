@@ -18,6 +18,8 @@ export type Reading = {
   windows?: Win[]
   extra?: Win[]
   error?: string
+  // Shown under the card: where an ok reading came from when not live.
+  note?: string
 }
 
 export type AccountRef = { id: string; provider: Provider; name: string }

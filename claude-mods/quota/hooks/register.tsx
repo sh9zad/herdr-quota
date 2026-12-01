@@ -172,6 +172,7 @@ export const register: Register = on => {
           </Box>
           {!r && <Text dimColor mono>ACQUIRING…</Text>}
           {r && !r.ok && <Text mono color={C.crit}>{`⚠ ${r.error ?? 'NO SIGNAL'}`}</Text>}
+          {r?.ok && r.note && <Text mono color={C.warn}>{`◇ ${r.note}`}</Text>}
           {windows.length > 0 && vector && Svg && (
             <Svg
               source={cardSvg(windows, a.provider, now)}
