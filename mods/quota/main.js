@@ -148,7 +148,7 @@ function statusPill(s, now) {
   let col = C.ok, text = "LINKED";
   if (!s) { col = C.dim; text = "ACQUIRING"; }
   else if (!s.ok) { col = C.crit; text = "FAULT"; }
-  else if (s.seen && now - s.seen > 3600 * 1000) { col = C.warn; text = "CACHED"; }
+  else if (s.note || (s.seen && now - s.seen > 3600 * 1000)) { col = C.warn; text = "CACHED"; }
   const dot = div().w(5).h(5).rounded_full().bg(col);
   return h_flex().gap(6).items_center().px(7).h(18).border(1).border_color(a(col, 0.35)).bg(a(col, 0.06))
     .child(s?.ok ? dot.loop("opacity", { from: 0.25, to: 1, period: 2400 }) : dot)
@@ -185,7 +185,7 @@ function card(id, name, provider, accent, s, now, width) {
 
   const foot = h_flex().w_full().justify_between()
     .child(label(s?.seen ? `SIGNAL ${span(now - s.seen)} AGO` : s?.at ? `SYNC ${clock(s.at)}` : "", C.dim, 8))
-    .child(label(provider === "claude" ? "LIVE API" : "SESSION LOG", a(C.dim, 0.8), 8));
+    .child(label(s?.note ?? (provider === "claude" ? "LIVE API" : "SESSION LOG"), s?.note ? C.warn : a(C.dim, 0.8), 8));
 
   return div().id(id).relative().w_full().bg(C.plate).border(1).border_color(C.line)
     .children(brackets(a(accent, 0.7)))
@@ -218,7 +218,7 @@ async function pollAll(provider) {
   const cfg = await loadAccounts();
   publish({ accounts: cfg.accounts, source: cfg.source, error: cfg.error ?? null, poll: cfg.poll });
   await Promise.all(cfg.accounts.filter((a) => !provider || a.provider === provider)
-    .map(async (a) => publishReading(a.id, await read(a))));
+    .map(async (a) => publishReading(a.id, await read(a, cfg.poll))));
   return cfg;
 }
 

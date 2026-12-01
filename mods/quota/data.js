@@ -3,7 +3,7 @@
 // Every reader returns the same shape:
 // { ok, plan, at, seen?, windows: [{ key, label, minutes, used, resetsAt, stale? }], extra, error? }
 // used is 0..100, resetsAt is epoch ms.
-import { exec, home, readTextFile } from "herdr";
+import { exec, home, readTextFile, writeTextFile } from "herdr";
 
 export const KEY = "quota.state.v2"; // shared: { [accountId]: reading }
 export const CONFIG_PATH = "~/.config/herdr-quota/accounts.json";
@@ -59,8 +59,57 @@ async function detect() {
   return out;
 }
 
-export function read(account) {
-  return account.provider === "claude" ? readClaude(account) : readCodex(account);
+export function read(account, poll = DEFAULT_POLL) {
+  return account.provider === "claude" ? readClaudeShared(account, poll.claudeSeconds) : readCodex(account);
+}
+
+// ---- Claude: one shared reading per account, for every reader on this machine ----
+// The usage endpoint answers 429 (too many requests) when several readers poll it: this mod
+// and the Claude Code mod in each session. They share ~/.cache/herdr-quota/claude-<id>.json:
+// { reading (the last good one), blockedUntil, backoffMs }. A fresh reading is reused, and
+// after a 429 nobody asks again until blockedUntil. The Claude Code mod keeps the same file.
+const CACHE_DIR = "~/.cache/herdr-quota";
+const MIN_BACKOFF = 5 * 60000, MAX_BACKOFF = 30 * 60000;
+
+async function readCache(path) {
+  let raw = null;
+  try { raw = await readTextFile(path); } catch { raw = null; }
+  try { return { raw, c: raw ? JSON.parse(raw) : {} }; } catch { return { raw, c: {} }; }
+}
+
+async function writeCache(path, raw, c) {
+  try {
+    await exec("mkdir", ["-p", expand(CACHE_DIR)], { timeout: 5000 });
+    await writeTextFile(path, JSON.stringify(c), raw);
+  } catch { /* another reader wrote first: its reading stands */ }
+}
+
+export async function readClaudeShared(account, pollSeconds = DEFAULT_POLL.claudeSeconds) {
+  const now = Date.now();
+  const path = expand(`${CACHE_DIR}/claude-${account.id}.json`);
+  const { raw, c } = await readCache(path);
+  const good = c.reading?.ok ? c.reading : null;
+  const cached = (note) => good && { ...good, at: now, seen: good.at, note };
+  if (good && now - good.at < pollSeconds * 900) return good;
+  if (c.blockedUntil > now) {
+    const why = `429 · RETRY ${span(c.blockedUntil - now)}`;
+    return cached(`CACHED · ${why}`) ?? { ok: false, at: now, plan: c.plan, error: `UPLINK ${why}` };
+  }
+  const live = await readClaude(account);
+  const { status, retryAfter, ...reading } = live;
+  if (reading.ok) {
+    await writeCache(path, raw, { reading });
+    return reading;
+  }
+  if (status === 429) {
+    const backoffMs = retryAfter > 0
+      ? Math.min(MAX_BACKOFF, retryAfter * 1000)
+      : Math.min(MAX_BACKOFF, Math.max(MIN_BACKOFF, 2 * (c.backoffMs ?? 0)));
+    await writeCache(path, raw, { reading: good, blockedUntil: now + backoffMs, backoffMs, plan: reading.plan });
+    const why = `429 · RETRY ${span(backoffMs)}`;
+    return cached(`CACHED · ${why}`) ?? { ...reading, error: `UPLINK ${why}` };
+  }
+  return cached(`CACHED · ${reading.error}`) ?? reading;
 }
 
 // ---- Claude: a Claude Code login → Anthropic's usage endpoint ----
@@ -93,7 +142,10 @@ export async function readClaude(account) {
       headers: { Authorization: `Bearer ${creds.accessToken}`, "anthropic-beta": "oauth-2025-04-20" },
     });
     if (res.status === 401) return { ok: false, at, plan, error: "TOKEN EXPIRED · OPEN CLAUDE TO RENEW" };
-    if (!res.ok) return { ok: false, at, plan, error: `UPLINK ${res.status}` };
+    if (!res.ok) {
+      const retryAfter = Number(res.headers?.get?.("retry-after")) || 0;
+      return { ok: false, at, plan, error: `UPLINK ${res.status}`, status: res.status, retryAfter };
+    }
     const d = await res.json();
     const win = (key, label, minutes, w) => w && w.utilization != null
       ? { key, label, minutes, used: Number(w.utilization), resetsAt: w.resets_at ? Date.parse(w.resets_at) : null }

@@ -88,8 +88,8 @@ async function detect($: $T): Promise<Account[]> {
   return out
 }
 
-export function read($: $T, account: Account): Promise<Reading> {
-  return account.provider === 'claude' ? readClaude($, account) : readCodex($, account)
+export function read($: $T, account: Account, poll = DEFAULT_POLL): Promise<Reading> {
+  return account.provider === 'claude' ? readClaude($, account, poll.claudeSeconds) : readCodex($, account)
 }
 
 // ---- Claude: Anthropic's usage endpoint (the data /usage shows; undocumented) ----
@@ -134,29 +134,79 @@ async function sessionPlan($: $T): Promise<string | undefined> {
   }
 }
 
-export async function readClaude($: $T, account: Account): Promise<Reading> {
+// One shared reading per account for every reader on this machine: the Herdr mod and
+// this mod in each session. The usage endpoint answers 429 (too many requests) when they
+// all poll it, so a fresh reading is reused, and after a 429 nobody asks until blockedUntil.
+const CACHE_DIR = '~/.cache/herdr-quota'
+const MIN_BACKOFF = 5 * 60_000
+const MAX_BACKOFF = 30 * 60_000
+type Cache = { reading?: Reading | null; blockedUntil?: number; backoffMs?: number; plan?: string }
+
+async function readCache($: $T, path: string): Promise<Cache> {
+  try {
+    return JSON.parse((await readText($, path)) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
+async function writeCache($: $T, path: string, c: Cache) {
+  try {
+    await $.fs.write(await expand($, path), JSON.stringify(c))
+  } catch {
+    // the next reader asks again
+  }
+}
+
+export async function readClaude($: $T, account: Account, pollSeconds = DEFAULT_POLL.claudeSeconds): Promise<Reading> {
   const at = await $.clock.now()
+  const path = `${CACHE_DIR}/claude-${account.id}.json`
+  const c = await readCache($, path)
+  const good = c.reading?.ok ? c.reading : null
+  if (good && at - good.at < pollSeconds * 900) return good
+
   const auth = await claudeAuth($, account.credentials, at)
-  const plan = auth.plan ?? (auth.handle ? await sessionPlan($) : undefined) ?? 'CLAUDE'
-  const live = auth.error ? null : await fetchUsage($, auth, at, plan)
-  if (live?.ok) return live
-  const error = auth.error ?? live?.error ?? 'NO SIGNAL'
-  // The session's own login: fall back to the windows its last model reply reported.
+  const plan = auth.plan ?? (auth.handle ? await sessionPlan($) : undefined) ?? c.plan ?? 'CLAUDE'
+  let error = auth.error
+  if (!error && (c.blockedUntil ?? 0) > at) error = `UPLINK 429 · RETRY ${span(c.blockedUntil! - at)}`
+  else if (!error) {
+    const live = await fetchUsage($, auth, at, plan)
+    if (live.ok) {
+      await writeCache($, path, { reading: live })
+      return live
+    }
+    error = live.error ?? 'NO SIGNAL'
+    if (live.status === 429) {
+      const backoffMs = live.retryAfter
+        ? Math.min(MAX_BACKOFF, live.retryAfter * 1000)
+        : Math.min(MAX_BACKOFF, Math.max(MIN_BACKOFF, 2 * (c.backoffMs ?? 0)))
+      await writeCache($, path, { reading: good, blockedUntil: at + backoffMs, backoffMs, plan })
+      error = `UPLINK 429 · RETRY ${span(backoffMs)}`
+    }
+  }
+  // Next best: the windows this session's last model reply reported, then the last good reading.
   if (auth.handle) {
     const fromReply = await sessionWindows($, at, plan)
     if (fromReply) return { ...fromReply, note: `LAST REPLY · LIVE READ: ${error}` }
   }
-  return { ok: false, at, plan, error }
+  if (good) return { ...good, at, seen: good.at, note: `CACHED · ${error}` }
+  return { ok: false, at, plan, error: error ?? 'NO SIGNAL' }
 }
 
-async function fetchUsage($: $T, auth: Auth, at: number, plan: string): Promise<Reading> {
+type Live = Reading & { status?: number; retryAfter?: number }
+
+async function fetchUsage($: $T, auth: Auth, at: number, plan: string): Promise<Live> {
   try {
     const res = await $.http.fetch(USAGE_URL, {
       headers: { 'anthropic-beta': 'oauth-2025-04-20', ...(auth.header ?? {}) },
       ...(auth.handle ? { auth: auth.handle } : {}),
     })
     if (res.status === 401) return { ok: false, at, plan, error: 'TOKEN EXPIRED · OPEN CLAUDE TO RENEW' }
-    if (res.status === 429) return { ok: false, at, plan, error: 'UPLINK 429 · RATE LIMITED' }
+    if (res.status === 429) {
+      const h = res.headers ?? {}
+      const retryAfter = Number(h['retry-after'] ?? h['Retry-After']) || 0
+      return { ok: false, at, plan, error: 'UPLINK 429', status: 429, retryAfter }
+    }
     if (!res.ok) return { ok: false, at, plan, error: `UPLINK ${res.status}` }
     const d = JSON.parse(res.text)
     const win = (key: string, label: string, minutes: number, w: any): Win | null =>

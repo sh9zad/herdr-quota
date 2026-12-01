@@ -70,7 +70,7 @@ async function poll($: EngineInterface, force = false) {
     loaded.accounts
       .filter(a => due[a.provider])
       .map(async a => {
-        fresh[a.id] = await readAccount($, a)
+        fresh[a.id] = await readAccount($, a, loaded!.poll)
       }),
   )
   const next = await update($, snapshot, s => {
@@ -103,7 +103,16 @@ export const register: Register = on => {
     const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE })
     await poll($, true)
     const s = await read($, snapshot)
-    return { text: `${statusText(s) ?? 'No accounts found.'}${isPlaced ? '' : ' (the pane waits for more room)'}` }
+    // Each account's error or note, so the reason reaches the transcript too.
+    const why = s.accounts
+      .map(a => {
+        const r = s.readings[a.id]
+        const msg = r && !r.ok ? `⚠ ${r.error ?? 'NO SIGNAL'}` : r?.note ? `◇ ${r.note}` : ''
+        return msg && `${a.name}: ${msg}`
+      })
+      .filter(Boolean)
+    const head = `${statusText(s) ?? 'No accounts found.'}${isPlaced ? '' : ' (the pane waits for more room)'}`
+    return { text: [head, ...why].join('\n') }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
