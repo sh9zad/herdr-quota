@@ -12,6 +12,7 @@ import { PANEL, SECTIONS, find, hideSection, toggleSection } from "./sections.js
 
 const COMPACT_KEY = "quota.compact.v1"; // shared, so it survives restarts and other copies agree
 const WIDE_KEY = "quota.wideWidth.v1";
+const HIDDEN_KEY = "quota.hiddenAccounts.v1"; // shared: ids of the account cards that the person closed
 const COMPACT_W = 92;
 const TICK = 30 * 1000;             // countdown refresh in the panel
 
@@ -155,7 +156,7 @@ function statusPill(s, now) {
     .child(label(text, col, 8.5));
 }
 
-function card(id, name, provider, accent, s, now, width) {
+function card(id, name, provider, accent, s, now, width, onClose) {
   const inner = Math.max(240, width - 32 - 28);
   const size = Math.max(104, Math.min(150, Math.floor((inner - 14) / 2)));
   const head = h_flex().w_full().items_center().justify_between()
@@ -163,7 +164,12 @@ function card(id, name, provider, accent, s, now, width) {
       .child(div().w(7).h(7).bg(accent))
       .child(div().font_family(mono()).text_size(12.5).font_semibold().text_color(C.white).child(track(name)))
       .child(label(s?.plan ? `· ${s.plan}` : "", C.dim, 9.5)))
-    .child(statusPill(s, now));
+    .child(h_flex().items_center().gap(6)
+      .child(statusPill(s, now))
+      .child(h_flex().id(`${id}-close`).w(18).h(18).items_center().justify_center()
+        .hover((st) => st.bg(a(C.text, 0.06)))
+        .on_click(onClose)
+        .child(div().text_size(11).text_color(C.dim).child("✕"))));
   const rule = div().relative().w_full().h(1).child(fade(accent));
 
   let body;
@@ -207,6 +213,9 @@ const clock = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes
 // shared(KEY) = { accounts: [{id, provider, name}], source, error, poll, readings: { [id]: reading } }
 
 const getState = () => shared(KEY) ?? {};
+const hiddenIds = () => new Set(shared(HIDDEN_KEY) ?? []);
+// The accounts that the panel and the readout show. A closed card drops out of both.
+const shownAccounts = (st) => { const off = hiddenIds(); return (st.accounts ?? []).filter((x) => !off.has(x.id)); };
 const publish = (patch) => setShared(KEY, { ...getState(), ...patch });
 function publishReading(id, reading) {
   const st = getState();
@@ -217,7 +226,9 @@ function publishReading(id, reading) {
 async function pollAll(provider) {
   const cfg = await loadAccounts();
   publish({ accounts: cfg.accounts, source: cfg.source, error: cfg.error ?? null, poll: cfg.poll });
-  await Promise.all(cfg.accounts.filter((a) => !provider || a.provider === provider)
+  // The poll skips a closed account. A reopen starts a resync for it.
+  const off = hiddenIds();
+  await Promise.all(cfg.accounts.filter((a) => (!provider || a.provider === provider) && !off.has(a.id))
     .map(async (a) => publishReading(a.id, await read(a, cfg.poll))));
   return cfg;
 }
@@ -229,6 +240,7 @@ export default class Quota extends View {
     this.role = props?.role ?? blockProps()?.role ?? "panel";
     this.width = 380;
     this.busy = false;
+    this.fit = { head: 0, body: 0, px: 0 };
     if (this.role === "sections") return;
     if (this.role === "toggle") {
       // One loop per provider; intervals come from the config and are re-read every round.
@@ -277,6 +289,29 @@ export default class Quota extends View {
     return this.role === "toggle" ? this.renderToggle() : this.renderPanel(cx);
   }
 
+  // Fit the quota block to its content, so the sections below move up when a card closes.
+  // Size events report window px. Layout sizes use px at zoom 1, so divide by the zoom.
+  measure(part, size, pad = 0) {
+    const zoom = Number(settings().zoom) || 1;
+    this.fit[part] = size.height / zoom + pad;
+    if (!this.fit.head || !this.fit.body) return;
+    const px = Math.ceil(this.fit.head + this.fit.body + 2);
+    if (Math.abs(px - this.fit.px) <= 2) return;
+    this.fit.px = px;
+    run("layout.resize", { id: "quota", px });
+  }
+
+  // Close one account card. The choice survives restarts.
+  closeAccount(id) {
+    setShared(HIDDEN_KEY, [...new Set([...(shared(HIDDEN_KEY) ?? []), id])]);
+  }
+
+  // Show every closed card again, then read their quota at once.
+  reopenAccounts(cx) {
+    setShared(HIDDEN_KEY, []);
+    this.resync(cx);
+  }
+
   // One chip per stacked mod that the layout holds. A lit chip means the section is shown.
   // A click on a chip also shows the column when the column is hidden.
   renderSections() {
@@ -296,7 +331,7 @@ export default class Quota extends View {
 
   renderToggle() {
     const st = getState(), node = find(layout(), PANEL), on = node && !node.hidden;
-    const accounts = st.accounts ?? [], readings = st.readings ?? {};
+    const accounts = shownAccounts(st), readings = st.readings ?? {};
     // Per provider, the lowest "left" across its accounts' shortest window.
     const lowest = (provider) => {
       const vals = accounts.filter((a) => a.provider === provider).map((a) => readings[a.id])
@@ -337,7 +372,7 @@ export default class Quota extends View {
   }
 
   renderCompact(st, now) {
-    const accounts = st.accounts ?? [], readings = st.readings ?? {};
+    const accounts = shownAccounts(st), readings = st.readings ?? {};
     const SIZE = 62;
     const blocks = accounts.map((acc, i) => {
       const r = readings[acc.id], accent = ACCENT[acc.provider];
@@ -357,18 +392,21 @@ export default class Quota extends View {
       .on_size_change((size, cx) => { if (Math.abs((this.width ?? 0) - size.width) > 2) { this.width = size.width; cx.notify(); } })
       .child(layer(RECT(), Background.pattern_slash(a(C.text, 0.018), 1, 7)))
       .child(v_flex().w_full().items_center().gap(6).pt(12).pb(10).border_b(1).border_color(C.line)
+        .on_size_change((size) => this.measure("head", size))
         .child(h_flex().id("expand").h(22).w(30).items_center().justify_center().border(1).border_color(C.lineHi)
           .hover((s) => s.bg(a(C.text, 0.06)).border_color(C.mid))
           .on_click(() => this.setCompact(false))
           .child(div().font_family(mono()).text_size(10).text_color(C.mid).child("‹›"))))
-      .child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().items_center().pt(12).pb(12).gap(10)
-        .children(blocks));
+      .child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().pt(12).pb(12)
+        .child(v_flex().w_full().items_center().gap(10).on_size_change((size) => this.measure("body", size, 12 + 12))
+          .children(blocks)));
   }
 
   renderPanel(cx) {
     const st = getState(), now = Date.now();
     if (shared(COMPACT_KEY)) return this.renderCompact(st, now);
-    const accounts = st.accounts ?? [], readings = st.readings ?? {};
+    const accounts = shownAccounts(st), readings = st.readings ?? {};
+    const closed = (st.accounts ?? []).length - accounts.length;
     const all = accounts.map((x) => readings[x.id]).filter((x) => x?.ok).flatMap((x) => x.windows);
     const worst = all.length ? Math.min(...all.map((w) => 100 - w.used)) : null;
     const overall = st.error ? [st.error, C.crit]
@@ -376,6 +414,7 @@ export default class Quota extends View {
       : worst <= 10 ? ["CRITICAL", C.crit] : worst <= 25 ? ["LOW RESERVES", C.warn] : ["ALL SYSTEMS NOMINAL", C.ok];
 
     const header = v_flex().w_full().gap(10).px(16).pt(14).pb(12).border_b(1).border_color(C.line)
+      .on_size_change((size) => this.measure("head", size))
       .child(h_flex().w_full().items_center().justify_between()
         .child(h_flex().items_center().gap(10)
           .child(div().relative().w(14).h(14).border(1).border_color(a(ACCENT.codex, 0.8))
@@ -406,8 +445,8 @@ export default class Quota extends View {
         .child(label(`T ${clock(now)}`, C.dim, 9)));
 
     const cards = accounts.map((acc) =>
-      card(acc.id, String(acc.name).toUpperCase(), acc.provider, ACCENT[acc.provider], readings[acc.id], now, this.width));
-    if (!cards.length && st.accounts) {
+      card(acc.id, String(acc.name).toUpperCase(), acc.provider, ACCENT[acc.provider], readings[acc.id], now, this.width, () => this.closeAccount(acc.id)));
+    if (!cards.length && st.accounts && !closed) {
       cards.push(v_flex().w_full().p(16).gap(8).bg(C.plate).border(1).border_color(C.line)
         .child(label("NO ACCOUNTS DETECTED", C.warn, 9.5))
         .child(label(`LOG IN TO CLAUDE CODE OR CODEX, OR LIST ACCOUNTS IN ${CONFIG_PATH}`, C.dim, 8)));
@@ -417,10 +456,14 @@ export default class Quota extends View {
       .on_size_change((size, cx) => { if (Math.abs((this.width ?? 0) - size.width) > 2) { this.width = size.width; cx.notify(); } })
       .child(layer(RECT(), Background.pattern_slash(a(C.text, 0.018), 1, 7)))
       .child(header)
-      .child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().px(16).pt(10).pb(16).gap(16)
+      .child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().px(16).pt(10).pb(16)
+        .child(v_flex().w_full().gap(16).on_size_change((size) => this.measure("body", size, 10 + 16))
         .children(cards)
         .child(h_flex().w_full().justify_between().pt(2)
-          .child(label("GREY TICK · EVEN-PACE MARK", a(C.dim, 0.8), 8))
-          .child(label(st.source === "file" ? "ACCOUNTS · CONFIG" : "ACCOUNTS · AUTO", a(C.dim, 0.8), 8))));
+          .child(closed
+            ? h_flex().id("reopen").hover((s) => s.opacity(0.8)).on_click((_e, cx) => this.reopenAccounts(cx))
+              .child(label(`${closed} HIDDEN · SHOW ALL`, ACCENT.codex, 8))
+            : label("GREY TICK · EVEN-PACE MARK", a(C.dim, 0.8), 8))
+          .child(label(st.source === "file" ? "ACCOUNTS · CONFIG" : "ACCOUNTS · AUTO", a(C.dim, 0.8), 8)))));
   }
 }

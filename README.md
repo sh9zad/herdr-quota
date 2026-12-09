@@ -43,6 +43,8 @@ For each account it shows:
 - the pace (NOMINAL / ELEVATED / OVERBURN / DEPLETED) and the projected usage at reset;
 - a grey tick on each gauge marking where an even burn would put you right now.
 
+**Closing an account card**: the `✕` on a card (for example CODEX) hides that account in the panel, the compact column and the tab-bar readout. The mod also stops polling it. The quota block always shrinks to fit its cards, so the sections below move up. The footer then shows `N HIDDEN · SHOW ALL`; click it to bring the cards back. Herdr remembers the choice across restarts. To remove an account for good, set `"enabled": false` on it in `accounts.json`.
+
 **Compact mode** (for laptop screens): the `›‹` button in the panel header shrinks the panel to a slim column of small gauges stacked on top of each other, with just the % left and the window (5H / 7D). Click `‹›` or any small gauge to go back to the full panel at its previous width. Your choice is remembered across restarts. You can also switch from a key binding or the CLI with the commands `quota.compact`, `quota.expand` and `quota.toggle-compact` (e.g. `herdr-app do quota.toggle-compact`, or bind one in `keys.json`).
 
 Nothing in this repo is tied to one person. Each machine reads **its own** logins: whatever Claude Code and Codex are signed into there, or the accounts listed in that machine's config file.
