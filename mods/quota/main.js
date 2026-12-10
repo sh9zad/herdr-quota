@@ -12,6 +12,8 @@ import { PANEL, SECTIONS, find, hideSection, toggleSection } from "./sections.js
 
 const COMPACT_KEY = "quota.compact.v1"; // shared, so it survives restarts and other copies agree
 const WIDE_KEY = "quota.wideWidth.v1";
+// The width of one chip in the sections strip, and the gap between chips, in layout px.
+const CHIP_W = 36, CHIP_GAP = 4;
 const HIDDEN_KEY = "quota.hiddenAccounts.v1"; // shared: ids of the account cards that the person closed
 const COMPACT_W = 92;
 const TICK = 30 * 1000;             // countdown refresh in the panel
@@ -318,7 +320,7 @@ export default class Quota extends View {
     const column = find(layout(), PANEL);
     const chips = SECTIONS.filter(([id]) => find(column, id)).map(([id, tag]) => {
       const on = !find(column, id).hidden;
-      return h_flex().id(`sec-${id}`).h(22).px(6).flex_none().items_center().rounded(4)
+      return h_flex().id(`sec-${id}`).h(22).w(CHIP_W).flex_none().items_center().justify_center().rounded(4)
         .border(1).border_color(on ? a(ACCENT.codex, 0.35) : C.line)
         .bg(on ? a(ACCENT.codex, 0.08) : "#00000000")
         .hover((s) => s.bg(a(C.text, 0.06)))
@@ -326,7 +328,21 @@ export default class Quota extends View {
         .on_click(() => toggleSection(id))
         .child(div().font_family(mono()).text_size(8.5).text_color(on ? C.text : C.dim).child(tag));
     });
-    return h_flex().size_full().pr(4).gap(4).items_center().justify_end().children(chips);
+    // Every chip has the same width, so the strip width is a sum and needs no measurement.
+    // A measurement fails here: chips that a narrow block clips report no size.
+    const px = chips.length * CHIP_W + Math.max(0, chips.length - 1) * CHIP_GAP + 4;
+    if (px !== this.fit.px) { this.fit.px = px; run("layout.resize", { id: "quota-sections", px }); }
+    return h_flex().size_full().pr(4).gap(CHIP_GAP).items_center().justify_end().children(chips);
+  }
+
+  // Fit a tab-bar block to the width of its content, so no empty space sits beside it.
+  // Size events report window px. Layout sizes use px at zoom 1, so divide by the zoom.
+  fitWidth(id, size, pad) {
+    const zoom = Number(settings().zoom) || 1;
+    const px = Math.ceil(size.width / zoom + pad);
+    if (Math.abs(px - this.fit.px) <= 2) return;
+    this.fit.px = px;
+    run("layout.resize", { id, px });
   }
 
   renderToggle() {
@@ -355,6 +371,7 @@ export default class Quota extends View {
         .hover((s) => s.bg(a(C.text, 0.06)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => run("layout.toggle", { id: PANEL }))
+        .on_size_change((size) => this.fitWidth("quota-toggle", size, 14))
         .children(parts));
   }
 
