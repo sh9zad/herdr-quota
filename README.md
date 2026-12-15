@@ -24,7 +24,11 @@ Instrument-panel mods for the [Herdr](https://herdr.dev) desktop app, stacked in
 
 ## Showing and hiding sections
 
-The tab bar holds a strip of chips (`QTA VIT NXT PRS FLT CI JIRA`), one per stacked mod. A lit chip means the section is shown. Click a chip to show or hide that section; the others share the freed space. Each section header also has a `✕` that hides it, including Quota. The chips and close buttons keep the last open section visible. Clicking a chip while the whole column is hidden shows the column first. Herdr remembers the choices across restarts. The CL/CX readout still toggles the whole column without changing which sections are open.
+The quota header holds one chip per stacked mod (`QTA VIT NXT PRS FLT CI JIRA`). A lit chip means the section is shown. Click a chip to show or hide that section. Each section header also has a `✕` that closes it.
+
+The quota header never goes away while the column is shown, in wide or compact mode. Closing Quota folds it to that header, so the chips and the compact button (`›‹`) stay in reach; the `+` or the `QTA` chip opens it again. While other sections are open, Quota leaves room for them and its cards scroll. You can close every section and still bring each one back. Herdr remembers the choices across restarts. The CL/CX readout toggles the whole column without changing which sections are open.
+
+The installer also adds the chips as a tab-bar strip (`quota-sections`). If the layout has that strip, the quota header leaves its own chips out. Clicking a strip chip while the column is hidden shows the column first.
 
 ## Fleet, pipelines and jira
 

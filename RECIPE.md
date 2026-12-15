@@ -14,7 +14,7 @@ Quota shows each account's five-hour and weekly percent remaining, reset countdo
 
 ## How it behaves
 
-Click the CL/CX tab-bar readout to show or hide the column. Click the quota compact button to shrink it; click a compact quota gauge to restore its remembered wide size. RESYNC refreshes quota; the close button hides the column. Commands quota.compact, quota.expand and quota.toggle-compact provide the same width controls; no keys are required.
+Click the CL/CX tab-bar readout to show or hide the column. Click the quota compact button to shrink it; click a compact quota gauge to restore its remembered wide size. RESYNC refreshes quota; the close button folds Quota to its header, which keeps the compact button and the section chips in reach. Commands quota.compact, quota.expand and quota.toggle-compact provide the same width controls; no keys are required.
 
 Quota warns at 25% remaining and turns red at 10%. It reports NOMINAL, ELEVATED, OVERBURN or DEPLETED pace, and marks stale Codex signals CACHED and elapsed windows ROLLED. Missing logins and invalid configuration have explicit states. Calendar without configuration says NO CALENDAR LINKED. Click JOIN (or its compact ring) to open the detected meeting URL. Click a PR row or compact counter to open GitHub. Refresh controls reload the corresponding data. Agent working/blocked/done/idle states are handled by the existing layout; the optional Fleet panel displays them and focuses an agent when its row is clicked.
 
@@ -44,7 +44,7 @@ All seven copied mod folders pass herdr-app check without the installer supplyin
 
 The bundle also includes Fleet (cyan #6CD6FF, weight 2), Pipelines (pink #FF8AD8, weight 3) and Jira (blue #5B9BFF, weight 3), each with a 60px minimum height and props {panel: "quota-panel"}. The preview shows the original four-panel configuration. The default installer adds all seven; select a subset with ./install.sh quota vitals nextup prs.
 
-The tab-bar chips VIT, NXT, PRS, FLT, CI and JIRA toggle individual sections; each section header has a hide button. Clicking a chip opens the column if needed. Hidden sections stop polling.
+The chips QTA, VIT, NXT, PRS, FLT, CI and JIRA toggle individual sections; each section header has a hide button. They sit in the tab-bar strip (quota-sections), or in the quota header if the layout has no strip. Every section can be closed and brought back. Clicking a chip opens the column if needed. Hidden sections stop polling.
 
 Fleet reads Herdr agents(), shows blocked (amber triangle), done (green dot), working (cyan spinner glyph) and idle (dim circle), in that priority order. Rows focus their terminal with pane.focus. Status age starts when this mod observes the status. Pipelines reads GitHub Actions through gh, grouping latest runs per repo, branch and workflow; with no config it uses repos from open PRs, up to six. Jira reads assigned open tickets from the configured Jira Cloud site through curl and a local token command, and links to tickets. Configuration lives in ~/.config/herdr-mods/pipelines.json and jira.json. Treat tokenCommand as executable trusted local configuration. Prefer a keychain command over a literal token; a literal token is also passed as an argument to the shell process. Neither file belongs in the repo. See README.md for configuration examples.
 

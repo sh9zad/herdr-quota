@@ -120,7 +120,7 @@ export function sparkline(values, w, h, color) {
 }
 
 // The panel chrome every mod shares: title row, optional right side, scrolling body.
-// hide: the layout node id that the close button hides. The tab-bar section strip shows it again.
+// hide: the layout node id that the close button hides. The section chips show it again.
 export function frame({ title, sub, accent, right, body, compactTag, compact, onSize, id = "root", hide }) {
   const root = v_flex().id(id).size_full().bg(C.hull).relative().on_size_change(onSize).child(texture());
   if (compact) {

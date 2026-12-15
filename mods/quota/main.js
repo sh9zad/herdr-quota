@@ -8,12 +8,15 @@ import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, shared, setShared, layout, settings, nextCommand, props as blockProps } from "herdr";
 import { KEY, CONFIG_PATH, loadAccounts, read, pace, span, windowLabel } from "./data.js";
-import { PANEL, SECTIONS, find, hideSection, toggleSection } from "./sections.js";
+import { PANEL, SECTIONS, FOLD_KEY, find, sectionOpen, hideSection, showSection, rescueQuota, toggleSection } from "./sections.js";
 
 const COMPACT_KEY = "quota.compact.v1"; // shared, so it survives restarts and other copies agree
 const WIDE_KEY = "quota.wideWidth.v1";
 // The width of one chip in the sections strip, and the gap between chips, in layout px.
 const CHIP_W = 36, CHIP_GAP = 4;
+// Height in layout px: the tab bar, status bar and padding around the column, and the least
+// that each other open section keeps when the quota cards are tall.
+const CHROME_H = 90, SECTION_H = 150;
 const HIDDEN_KEY = "quota.hiddenAccounts.v1"; // shared: ids of the account cards that the person closed
 const COMPACT_W = 92;
 const TICK = 30 * 1000;             // countdown refresh in the panel
@@ -245,6 +248,7 @@ export default class Quota extends View {
     this.fit = { head: 0, body: 0, px: 0 };
     if (this.role === "sections") return;
     if (this.role === "toggle") {
+      rescueQuota();
       // One loop per provider; intervals come from the config and are re-read every round.
       cx.spawn(async (cx) => {
         const cfg = await pollAll();
@@ -296,8 +300,25 @@ export default class Quota extends View {
   measure(part, size, pad = 0) {
     const zoom = Number(settings().zoom) || 1;
     this.fit[part] = size.height / zoom + pad;
-    if (!this.fit.head || !this.fit.body) return;
-    const px = Math.ceil(this.fit.head + this.fit.body + 2);
+    this.fitHeight();
+  }
+
+  // A folded block is only its header. A body that was folded since the start has no size yet,
+  // and a body with no room reports none, so open it at a guess and let its size event correct it.
+  fitHeight() {
+    if (!this.fit.head) return;
+    const folded = !!shared(FOLD_KEY);
+    if (!folded && !this.fit.body && !this.wasFolded) return;
+    this.wasFolded = folded;
+    let px = this.fit.head + (folded ? 0 : this.fit.body || 300) + 2;
+    // Leave room for the other open sections. The cards scroll when they do not fit.
+    const column = find(layout(), PANEL);
+    const others = SECTIONS.filter(([id]) => id !== "quota" && sectionOpen(column, id)).length;
+    if (!folded && others && this.viewport) {
+      const room = this.viewport / (Number(settings().zoom) || 1) - CHROME_H - others * SECTION_H;
+      px = Math.min(px, Math.max(room, this.fit.head + 150));
+    }
+    px = Math.ceil(px);
     if (Math.abs(px - this.fit.px) <= 2) return;
     this.fit.px = px;
     run("layout.resize", { id: "quota", px });
@@ -316,10 +337,10 @@ export default class Quota extends View {
 
   // One chip per stacked mod that the layout holds. A lit chip means the section is shown.
   // A click on a chip also shows the column when the column is hidden.
-  renderSections() {
+  sectionChips() {
     const column = find(layout(), PANEL);
-    const chips = SECTIONS.filter(([id]) => find(column, id)).map(([id, tag]) => {
-      const on = !find(column, id).hidden;
+    return SECTIONS.filter(([id]) => find(column, id)).map(([id, tag]) => {
+      const on = sectionOpen(column, id);
       return h_flex().id(`sec-${id}`).h(22).w(CHIP_W).flex_none().items_center().justify_center().rounded(4)
         .border(1).border_color(on ? a(ACCENT.codex, 0.35) : C.line)
         .bg(on ? a(ACCENT.codex, 0.08) : "#00000000")
@@ -328,6 +349,16 @@ export default class Quota extends View {
         .on_click(() => toggleSection(id))
         .child(div().font_family(mono()).text_size(8.5).text_color(on ? C.text : C.dim).child(tag));
     });
+  }
+
+  // The chips inside the quota header. A layout with the tab-bar strip already has them.
+  headerChips() {
+    if (find(layout(), "quota-sections")) return null;
+    return h_flex().w_full().flex_wrap().gap(CHIP_GAP).children(this.sectionChips());
+  }
+
+  renderSections() {
+    const chips = this.sectionChips();
     // Every chip has the same width, so the strip width is a sum and needs no measurement.
     // A measurement fails here: chips that a narrow block clips report no size.
     const px = chips.length * CHIP_W + Math.max(0, chips.length - 1) * CHIP_GAP + 4;
@@ -370,7 +401,7 @@ export default class Quota extends View {
         .bg(on ? a(ACCENT.codex, 0.08) : "#00000000")
         .hover((s) => s.bg(a(C.text, 0.06)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click(() => run("layout.toggle", { id: PANEL }))
+        .on_click(() => { rescueQuota(); run("layout.toggle", { id: PANEL }); })
         .on_size_change((size) => this.fitWidth("quota-toggle", size, 14))
         .children(parts));
   }
@@ -405,22 +436,26 @@ export default class Quota extends View {
       return v_flex().w_full().items_center().gap(6).pt(i ? 10 : 0).when(i > 0, (el) => el.border_t(1).border_color(C.line))
         .child(tagRow).child(body);
     });
+    const folded = !!shared(FOLD_KEY), chips = this.headerChips();
     return v_flex().id("root").size_full().bg(C.hull).relative()
       .on_size_change((size, cx) => { if (Math.abs((this.width ?? 0) - size.width) > 2) { this.width = size.width; cx.notify(); } })
       .child(layer(RECT(), Background.pattern_slash(a(C.text, 0.018), 1, 7)))
-      .child(v_flex().w_full().items_center().gap(6).pt(12).pb(10).border_b(1).border_color(C.line)
+      .child(v_flex().w_full().flex_none().items_center().gap(6).px(6).pt(12).pb(10).border_b(1).border_color(C.line)
         .on_size_change((size) => this.measure("head", size))
         .child(h_flex().id("expand").h(22).w(30).items_center().justify_center().border(1).border_color(C.lineHi)
           .hover((s) => s.bg(a(C.text, 0.06)).border_color(C.mid))
           .on_click(() => this.setCompact(false))
-          .child(div().font_family(mono()).text_size(10).text_color(C.mid).child("‹›"))))
-      .child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().pt(12).pb(12)
+          .child(div().font_family(mono()).text_size(10).text_color(C.mid).child("‹›")))
+        .when(!!chips, (el) => el.child(chips)))
+      .when(!folded, (el) => el.child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().pt(12).pb(12)
         .child(v_flex().w_full().items_center().gap(10).on_size_change((size) => this.measure("body", size, 12 + 12))
-          .children(blocks)));
+          .children(blocks))));
   }
 
   renderPanel(cx) {
-    const st = getState(), now = Date.now();
+    const st = getState(), now = Date.now(), folded = !!shared(FOLD_KEY);
+    this.viewport = window.viewport_size().height;
+    this.fitHeight();
     if (shared(COMPACT_KEY)) return this.renderCompact(st, now);
     const accounts = shownAccounts(st), readings = st.readings ?? {};
     const closed = (st.accounts ?? []).length - accounts.length;
@@ -430,7 +465,8 @@ export default class Quota extends View {
       : worst == null ? ["ACQUIRING", C.dim]
       : worst <= 10 ? ["CRITICAL", C.crit] : worst <= 25 ? ["LOW RESERVES", C.warn] : ["ALL SYSTEMS NOMINAL", C.ok];
 
-    const header = v_flex().w_full().gap(10).px(16).pt(14).pb(12).border_b(1).border_color(C.line)
+    const chips = this.headerChips();
+    const header = v_flex().w_full().flex_none().gap(10).px(16).pt(14).pb(12).border_b(1).border_color(C.line)
       .on_size_change((size) => this.measure("head", size))
       .child(h_flex().w_full().items_center().justify_between()
         .child(h_flex().items_center().gap(10)
@@ -453,13 +489,14 @@ export default class Quota extends View {
             .child(label("RESYNC", C.mid, 8.5)))
           .child(h_flex().id("close").w(22).h(22).items_center().justify_center()
             .hover((s) => s.bg(a(C.text, 0.06)))
-            .on_click(() => hideSection("quota"))
-            .child(div().text_size(12).text_color(C.dim).child("✕")))))
-      .child(h_flex().w_full().items_center().justify_between()
+            .on_click(() => (folded ? showSection("quota") : hideSection("quota")))
+            .child(div().text_size(12).text_color(folded ? C.text : C.dim).child(folded ? "+" : "✕")))))
+      .when(!!chips, (el) => el.child(chips))
+      .when(!folded, (el) => el.child(h_flex().w_full().items_center().justify_between()
         .child(h_flex().items_center().gap(6)
           .child(div().w(5).h(5).bg(overall[1]))
           .child(label(overall[0], overall[1], 9)))
-        .child(label(`T ${clock(now)}`, C.dim, 9)));
+        .child(label(`T ${clock(now)}`, C.dim, 9))));
 
     const cards = accounts.map((acc) =>
       card(acc.id, String(acc.name).toUpperCase(), acc.provider, ACCENT[acc.provider], readings[acc.id], now, this.width, () => this.closeAccount(acc.id)));
@@ -473,7 +510,7 @@ export default class Quota extends View {
       .on_size_change((size, cx) => { if (Math.abs((this.width ?? 0) - size.width) > 2) { this.width = size.width; cx.notify(); } })
       .child(layer(RECT(), Background.pattern_slash(a(C.text, 0.018), 1, 7)))
       .child(header)
-      .child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().px(16).pt(10).pb(16)
+      .when(!folded, (el) => el.child(v_flex().id("scroll").flex_1().w_full().overflow_y_scrollbar().px(16).pt(10).pb(16)
         .child(v_flex().w_full().gap(16).on_size_change((size) => this.measure("body", size, 10 + 16))
         .children(cards)
         .child(h_flex().w_full().justify_between().pt(2)
@@ -481,6 +518,6 @@ export default class Quota extends View {
             ? h_flex().id("reopen").hover((s) => s.opacity(0.8)).on_click((_e, cx) => this.reopenAccounts(cx))
               .child(label(`${closed} HIDDEN · SHOW ALL`, ACCENT.codex, 8))
             : label("GREY TICK · EVEN-PACE MARK", a(C.dim, 0.8), 8))
-          .child(label(st.source === "file" ? "ACCOUNTS · CONFIG" : "ACCOUNTS · AUTO", a(C.dim, 0.8), 8)))));
+          .child(label(st.source === "file" ? "ACCOUNTS · CONFIG" : "ACCOUNTS · AUTO", a(C.dim, 0.8), 8))))));
   }
 }
