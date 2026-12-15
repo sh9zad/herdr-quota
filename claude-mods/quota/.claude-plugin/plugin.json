@@ -1,1 +1,1 @@
-{ "name": "quota", "version": "0.1.0", "description": "Claude and Codex subscription limits left, as a gauge pane and a status-line readout", "types": "./types/index.d.ts" }
+{ "name": "quota", "version": "0.1.0", "description": "Claude and Codex subscription limits left, as a gauge pane and a status-line readout", "types": "./types/index.d.ts", "author": { "name": "Shervin Zad" }, "network": { "hosts": ["api.anthropic.com"] } }

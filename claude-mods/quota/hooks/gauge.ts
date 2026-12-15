@@ -27,7 +27,7 @@ const START = 135
 const SWEEP = 270
 const rad = (d: number) => (d * Math.PI) / 180
 const f1 = (n: number) => n.toFixed(1)
-const pt = (c: number, r: number, deg: number) => [c + r * Math.cos(rad(deg)), c + r * Math.sin(rad(deg))]
+const pt = (c: number, r: number, deg: number): [number, number] => [c + r * Math.cos(rad(deg)), c + r * Math.sin(rad(deg))]
 
 function arc(c: number, r: number, from: number, to: number) {
   const [sx, sy] = pt(c, r, from)

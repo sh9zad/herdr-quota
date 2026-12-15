@@ -61,8 +61,9 @@ export async function loadAccounts($: $T): Promise<Loaded> {
         )
         .map((a: any) => {
           let id = slug(`${a.provider}-${a.name ?? a.provider}`)
-          seen[id] = (seen[id] ?? 0) + 1
-          if (seen[id] > 1) id += `-${seen[id]}`
+          const n = (seen[id] ?? 0) + 1
+          seen[id] = n
+          if (n > 1) id += `-${n}`
           return { ...a, id, name: a.name ?? a.provider }
         })
       return { accounts, poll: { ...DEFAULT_POLL, ...(cfg.poll ?? {}) }, source: 'file' }
