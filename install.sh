@@ -24,9 +24,10 @@ for m in $MODS; do
   DEST="$APP/mods/$m"
   mkdir -p "$DEST"
   cp "$HERE/mods/$m/mod.json" "$DEST/mod.json"
+  for f in "$HERE/mods/$m"/*.js; do cp "$f" "$DEST/"; done
+  # The shared files are the editable sources. Copy them last so a stale bundled copy cannot win.
   cp "$HERE/shared/sections.js" "$DEST/sections.js"
   [ "$m" = quota ] || cp "$HERE/shared/hud.js" "$DEST/hud.js"
-  for f in "$HERE/mods/$m"/*.js; do cp "$f" "$DEST/"; done
   herdr-app check "$DEST"
 done
 

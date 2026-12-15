@@ -67,7 +67,7 @@ cd ~/Repos/herdr-quota && ./install.sh                               # all seven
 ```
 The installer:
 - copies each chosen `mods/<name>/` to `~/.config/herdr-app/mods/<name>/`, writing `mod.json` first so Herdr doesn't auto-dock a stray copy;
-- copies `shared/hud.js` into every mod except `quota`;
+- copies `shared/sections.js` into every mod and `shared/hud.js` into every mod except `quota`, after the mod's own files, so the shared sources win;
 - runs `herdr-app check` on each mod, and stops at the first failure;
 - edits the **layout that's currently shown**:
   - adds the tab-bar readout (`quota-toggle`) right after the `tabs` block;
@@ -225,7 +225,8 @@ mods/prs/main.js       GitHub PR radar
 mods/fleet/main.js     Herdr agents list
 mods/pipelines/main.js GitHub Actions runs
 mods/jira/main.js      Jira tickets
-shared/hud.js          the shared look (palette, gauge, sparkline, frame); install.sh copies it into vitals/nextup/prs
+shared/hud.js          the shared look (palette, gauge, sparkline, frame); bundled in every mod except quota
+shared/sections.js     section show/hide/fold state; bundled in every mod
 install.sh             copy + check + stack into the shown layout
 scripts/add-to-layout.py   idempotent layout patcher (toggle after `tabs`; column next to the active tab; --stack)
 accounts.example.json  quota config template

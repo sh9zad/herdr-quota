@@ -22,7 +22,7 @@ Quota's always-visible toggle polls Claude every 180 seconds and Codex every 60 
 
 ## Built from
 
-Copy mods/quota, mods/vitals, mods/nextup, mods/prs, mods/fleet, mods/pipelines and mods/jira, including the bundled hud.js files. Keep mod.json place set to none. Read every source before installing. Use native gpui-kit and gpui-base elements; shared/hud.js is the editable source of the six bundled helper copies.
+Copy mods/quota, mods/vitals, mods/nextup, mods/prs, mods/fleet, mods/pipelines and mods/jira, including the bundled hud.js and sections.js files. Keep mod.json place set to none. Read every source before installing. Use native gpui-kit and gpui-base elements; shared/hud.js and shared/sections.js are the editable sources of the bundled helper copies.
 
 In a clone of the user's layout, add a 150px block with id quota-toggle and content {mod: "quota", props: {role: "toggle"}} next to the tabs block. Beside the active-tab block add a column with id quota-panel and the sizes above. Its children are quota, vitals, nextup and prs blocks referencing their namesake mods. Pass props {panel: "quota-panel"} to the latter three. The exact JSON is in README.md; scripts/add-to-layout.py implements this insertion. There is intentionally no layouts folder: this is a mod bundle for an existing window.
 
